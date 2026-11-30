@@ -1,8 +1,8 @@
 # Cellbank Repair Management System · Backend
 
-This Java API powers Cellbank, a cellphone and laptop repair management system for Zeeshan Cellphone Accessories in Alaminos City. It stores each repair’s device, technician assignment, status history, and payments so staff can follow the job from intake to release.
+Cellbank is a full-stack capstone project for managing cellphone and laptop repairs. This repository contains the Java and Spring Boot REST API behind the staff workspace and public tracking page. It stores repair history, technician assignments, status updates, and payments in PostgreSQL.
 
-The API enforces staff roles and technician assignments. Customers can look up progress with a tracking code and see customer-facing updates. Email supports staff account verification and repair notifications.
+The API checks a technician’s assignment before allowing access to a repair. Customers use a tracking code to view progress updates, while internal notes stay in the staff workspace. The service also sends account verification emails and repair notifications.
 
 ## Tech stack
 
