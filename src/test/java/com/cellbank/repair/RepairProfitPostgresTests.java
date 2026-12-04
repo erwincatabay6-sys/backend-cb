@@ -1,6 +1,8 @@
 package com.cellbank.repair;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -13,6 +15,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.List;
 
 import jakarta.servlet.Filter;
 
@@ -31,9 +34,14 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
+
+import com.cellbank.report.ReportResponse;
+
+import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
 @Transactional
@@ -55,6 +63,9 @@ class RepairProfitPostgresTests {
 
     @Autowired
     private RepairProfitService profitService;
+
+    @Autowired
+    private JsonMapper jsonMapper;
 
     @Autowired
     private WebApplicationContext webContext;
@@ -124,14 +135,99 @@ class RepairProfitPostgresTests {
 
     @Test
     void singleDayIncludesLocalStartMidnightAndExcludesFollowingMidnight() throws Exception {
+        LocalDate saturday = FRIDAY.plusDays(1);
+        completedRepair("BEFORE", "50", start(MONDAY), start(FRIDAY).minusSeconds(1));
         completedRepair("LOWER", "100", start(MONDAY), start(FRIDAY));
-        completedRepair("UPPER", "400", start(MONDAY), start(FRIDAY.plusDays(1)));
+        completedRepair("UPPER", "400", start(MONDAY), start(saturday));
 
-        http.perform(get("/api/reports").param("startDate", FRIDAY.toString())
-                .param("endDate", FRIDAY.toString()).session(session(ADMIN, "ADMIN")))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.repairProfitSummary.repairProfit").value(100.0))
-                .andExpect(jsonPath("$.repairProfitSummary.calculatedRepairs").value(1));
+        var fridayReport = readReport(reportBetween(FRIDAY, FRIDAY));
+        assertThat(fridayReport.timeZone()).isEqualTo(MANILA.getId());
+        assertSummary(fridayReport.repairProfitSummary(), "100", 1, 0, 1);
+        assertThat(fridayReport.dailyRepairProfit()).singleElement().satisfies(day -> {
+            assertThat(day.date()).isEqualTo(FRIDAY);
+            assertThat(day.repairs()).extracting(RepairProfitService.RepairDetail::repairReference)
+                    .containsExactly("TEST-LOWER");
+        });
+
+        var bothDays = readReport(reportBetween(FRIDAY, saturday)).dailyRepairProfit();
+        assertThat(bothDays).extracting(RepairProfitService.DailyRepairProfit::date)
+                .containsExactly(FRIDAY, saturday);
+        assertThat(bothDays.get(1).repairs())
+                .extracting(RepairProfitService.RepairDetail::repairReference)
+                .containsExactly("TEST-UPPER");
+    }
+
+    @Test
+    void dailyRepairsAppearOnceUnderTheirAssignedTechnician() throws Exception {
+        long firstTechnician = createNamedStaff("profit-tech-a", "Ana Santos", "TECHNICIAN");
+        long secondTechnician = createNamedStaff("profit-tech-b", "Ben Reyes", "TECHNICIAN");
+        long frontDesk = createNamedStaff("profit-desk", "Lina Cruz", "FRONT_DESK");
+        Instant completedAt = at(FRIDAY, LocalTime.NOON);
+        long first = completedRepair("ANA", "300", start(MONDAY), completedAt,
+                firstTechnician, frontDesk);
+        long second = completedRepair("BEN", "200", start(MONDAY), completedAt,
+                secondTechnician, frontDesk);
+        long unassigned = completedRepair("UNASSIGNED", "100", start(MONDAY), completedAt,
+                null, frontDesk);
+        part(first, 1, "10");
+        part(first, 2, "20");
+
+        var response = readReport(reportBetween(FRIDAY, FRIDAY));
+        assertThat(response.dailyRepairProfit()).singleElement().satisfies(day -> {
+            assertThat(day.date()).isEqualTo(FRIDAY);
+            assertSummary(day.summary(), "550", 3, 0, 2);
+            assertThat(day.repairs())
+                    .extracting(RepairProfitService.RepairDetail::repairId,
+                            RepairProfitService.RepairDetail::repairReference,
+                            RepairProfitService.RepairDetail::technicianId,
+                            RepairProfitService.RepairDetail::technicianName)
+                    .containsExactlyInAnyOrder(
+                            tuple(first, "TEST-ANA", firstTechnician, "Ana Santos"),
+                            tuple(second, "TEST-BEN", secondTechnician, "Ben Reyes"),
+                            tuple(unassigned, "TEST-UNASSIGNED", null, null));
+        });
+    }
+
+    @Test
+    void dailyRepairProfitsReconcileAcrossPricedMixedAndUnpricedDays() throws Exception {
+        LocalDate saturday = FRIDAY.plusDays(1);
+        LocalDate sunday = saturday.plusDays(1);
+        long withDeposit = completionWithDeposit();
+        long loss = completedRepair("LOSS", "100", start(MONDAY), start(FRIDAY));
+        part(loss, 2, "175");
+        long missingFriday = completedRepair("MISSING-FRI", null, start(MONDAY), start(FRIDAY));
+        long gain = completedRepair("GAIN", "50", start(MONDAY), start(saturday));
+        long missingSunday = completedRepair("MISSING-SUN", null, start(MONDAY), start(sunday));
+        long anotherMissingSunday = completedRepair("ALSO-MISSING-SUN", null, start(MONDAY), start(sunday));
+        part(missingSunday, 1, "25");
+
+        var response = readReport(reportBetween(FRIDAY, sunday)
+                .andExpect(jsonPath("$.dailyRepairProfit[2].summary.repairProfit").value(nullValue()))
+                .andExpect(jsonPath("$.dailyRepairProfit[2].repairs[0].repairProfit").value(nullValue()))
+                .andExpect(jsonPath("$.dailyRepairProfit[2].repairs[1].repairProfit").value(nullValue())));
+        var days = response.dailyRepairProfit();
+        assertThat(days).extracting(RepairProfitService.DailyRepairProfit::date)
+                .containsExactly(FRIDAY, saturday, sunday);
+        assertSummary(response.repairProfitSummary(), "1400", 3, 3, 1);
+        assertSummary(days.get(0).summary(), "1350", 2, 1, 0);
+        assertSummary(days.get(1).summary(), "50", 1, 0, 1);
+        assertSummary(days.get(2).summary(), null, 0, 2, 0);
+
+        var fridayRepairs = days.get(0).repairs();
+        assertThat(fridayRepairs).extracting(RepairProfitService.RepairDetail::repairId)
+                .containsExactlyInAnyOrder(withDeposit, loss, missingFriday);
+        assertRepairProfit(fridayRepairs, withDeposit, "1600");
+        assertRepairProfit(fridayRepairs, loss, "-250");
+        assertRepairProfit(fridayRepairs, missingFriday, null);
+        assertThat(days.get(1).repairs()).hasSize(1);
+        assertRepairProfit(days.get(1).repairs(), gain, "50");
+        assertThat(days.get(2).repairs()).hasSize(2);
+        assertRepairProfit(days.get(2).repairs(), missingSunday, null);
+        assertRepairProfit(days.get(2).repairs(), anotherMissingSunday, null);
+
+        var empty = readReport(reportBetween(MONDAY, MONDAY));
+        assertThat(empty.dailyRepairProfit()).isEmpty();
+        assertSummary(empty.repairProfitSummary(), "0", 0, 0, 0);
     }
 
     @Test
@@ -212,6 +308,17 @@ class RepairProfitPostgresTests {
                 .andExpect(status().isForbidden());
     }
 
+    private ResultActions reportBetween(LocalDate start, LocalDate end) throws Exception {
+        return http.perform(get("/api/reports").param("startDate", start.toString())
+                .param("endDate", end.toString()).session(session(ADMIN, "ADMIN")))
+                .andExpect(status().isOk());
+    }
+
+    private ReportResponse readReport(ResultActions result) {
+        return jsonMapper.readValue(result.andReturn().getResponse().getContentAsByteArray(),
+                ReportResponse.class);
+    }
+
     private long completionWithDeposit() {
         long repair = completedRepair("MON-FRI", "2500", at(MONDAY, LocalTime.NOON),
                 at(FRIDAY, LocalTime.NOON));
@@ -224,10 +331,14 @@ class RepairProfitPostgresTests {
     }
 
     private long createStaff(String username, String... roles) {
+        return createNamedStaff(username, username, roles);
+    }
+
+    private long createNamedStaff(String username, String fullName, String... roles) {
         long user = jdbc.queryForObject("""
                 INSERT INTO public.users (full_name, username, email, password_hash, email_verified)
                 VALUES (?, ?, ?, 'fixture-not-used-for-password-login', true) RETURNING id
-                """, Long.class, username, username, username + "@example.test");
+                """, Long.class, fullName, username, username + "@example.test");
         for (String role : roles) {
             assertThat(jdbc.update("""
                     INSERT INTO public.user_roles (user_id, role_id)
@@ -238,18 +349,23 @@ class RepairProfitPostgresTests {
     }
 
     private long completedRepair(String reference, String price, Instant received, Instant completed) {
+        return completedRepair(reference, price, received, completed, null, adminId);
+    }
+
+    private long completedRepair(String reference, String price, Instant received, Instant completed,
+            Long technicianId, long completedBy) {
         long repair = jdbc.queryForObject("""
                 INSERT INTO public.repair_jobs (
-                    repair_reference, tracking_code, device_id, created_by_id,
+                    repair_reference, tracking_code, device_id, created_by_id, assigned_technician_id,
                     reported_problem, service_type, status, agreed_price, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, 'Fixture problem', 'HARDWARE_REPAIR', 'COMPLETED', ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, 'Fixture problem', 'HARDWARE_REPAIR', 'COMPLETED', ?, ?, ?)
                 RETURNING id
                 """, Long.class, "TEST-" + reference, "TRACK-" + reference, deviceId, adminId,
-                price == null ? null : new BigDecimal(price), utc(received), utc(completed));
+                technicianId, price == null ? null : new BigDecimal(price), utc(received), utc(completed));
         jdbc.update("""
                 INSERT INTO public.repair_status_history (repair_job_id, changed_by_id, new_status, changed_at)
                 VALUES (?, ?, 'RECEIVED', ?), (?, ?, 'COMPLETED', ?)
-                """, repair, adminId, utc(received), repair, adminId, utc(completed));
+                """, repair, adminId, utc(received), repair, completedBy, utc(completed));
         return repair;
     }
 
@@ -281,6 +397,18 @@ class RepairProfitPostgresTests {
 
     private static OffsetDateTime utc(Instant instant) {
         return instant.atOffset(ZoneOffset.UTC);
+    }
+
+    private static void assertRepairProfit(List<RepairProfitService.RepairDetail> repairs,
+            long id, String expected) {
+        assertThat(repairs).filteredOn(repair -> repair.repairId() == id)
+                .singleElement().satisfies(repair -> {
+                    if (expected == null) {
+                        assertThat(repair.repairProfit()).isNull();
+                    } else {
+                        assertThat(repair.repairProfit()).isEqualByComparingTo(expected);
+                    }
+                });
     }
 
     private static void assertSummary(RepairProfitService.Summary summary,
