@@ -16,6 +16,7 @@ public record ReportResponse(
         List<RepairVolumePoint> repairVolume,
         FinancialSummary financialSummary,
         RepairProfitService.Summary repairProfitSummary,
+        List<RepairProfitService.DailyRepairProfit> dailyRepairProfit,
         List<PaymentTrendPoint> paymentTrend,
         List<FinancialRecord> financialRecords,
         List<TechnicianActivity> technicianActivity,

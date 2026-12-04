@@ -343,6 +343,7 @@ public class ReportService {
                                                 technician.getId(), 0L)
                                 ))
                         .toList();
+        var profitReport = repairProfitService.getProfitReport(start, end, REPORT_ZONE);
 
         return new ReportResponse(
                 startDate,
@@ -370,7 +371,8 @@ public class ReportService {
                         unpaidRepairs,
                         priceNotAgreedRepairs
                 ),
-                repairProfitService.summarize(start, end),
+                profitReport.summary(),
+                profitReport.days(),
                 monthlyPayments.entrySet().stream()
                         .map(entry -> new ReportResponse.PaymentTrendPoint(
                                 entry.getKey(),
