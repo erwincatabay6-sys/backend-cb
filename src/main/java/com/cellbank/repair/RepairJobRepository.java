@@ -77,4 +77,32 @@ public interface RepairJobRepository extends JpaRepository<RepairJob, Long> {
         
     }
     
+    @Query(value = """
+            WITH completions AS (
+                SELECT repair_job_id, MIN(changed_at) AS completed_at
+                FROM public.repair_status_history
+                WHERE new_status = 'COMPLETED'
+                GROUP BY repair_job_id
+            )
+            SELECT
+                r.id AS "repairId",
+                c.completed_at AS "completedAt",
+                r.agreed_price AS "agreedPrice",
+                COUNT(p.repair_job_id) AS "partEntries",
+                COALESCE(SUM(p.quantity * p.unit_cost), 0) AS "recordedPartsCost"
+            FROM public.repair_jobs r
+            JOIN completions c ON c.repair_job_id = r.id
+            LEFT JOIN public.repair_part_usage p ON p.repair_job_id = r.id
+            WHERE r.status = 'COMPLETED'
+              AND (CAST(:startInclusive AS timestamptz) IS NULL
+                   OR c.completed_at >= :startInclusive)
+              AND (CAST(:endExclusive AS timestamptz) IS NULL
+                   OR c.completed_at < :endExclusive)
+            GROUP BY r.id, c.completed_at, r.agreed_price
+            ORDER BY c.completed_at DESC, r.id DESC
+            """, nativeQuery = true)
+    List<CompletedRepairProfitRow> findCompletedRepairProfitRows(
+            @Param("startInclusive") Instant startInclusive,
+            @Param("endExclusive") Instant endExclusive);
+    
 }

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.cellbank.repair.RepairStatus;
+import com.cellbank.repair.RepairProfitService;
 
 public record DashboardResponse(
         boolean technicianOnly,
@@ -59,7 +60,8 @@ public record DashboardResponse(
     public record FinancialSnapshot(
             BigDecimal totalAgreedValue,
             BigDecimal totalCollected,
-            BigDecimal outstandingBalance
+            BigDecimal outstandingBalance,
+            RepairProfitService.Summary repairProfitSummary
     ) {
     }
 }

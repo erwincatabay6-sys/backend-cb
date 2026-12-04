@@ -30,6 +30,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.cellbank.repair.RepairProfitService;
 
 @Service
 @Transactional(readOnly = true)
@@ -45,6 +46,7 @@ public class ReportService {
     private final UserRepository userRepository;
     private final DeviceRepository deviceRepository;
     private final CustomerRepository customerRepository;
+    private final RepairProfitService repairProfitService;
 
     public ReportService(
             CurrentUserService currentUserService,
@@ -52,7 +54,8 @@ public class ReportService {
             RepairPaymentRepository paymentRepository,
             UserRepository userRepository,
             DeviceRepository deviceRepository,
-            CustomerRepository customerRepository) {
+            CustomerRepository customerRepository,
+            RepairProfitService repairProfitService) {
 
         this.currentUserService = currentUserService;
         this.repairRepository = repairRepository;
@@ -60,6 +63,7 @@ public class ReportService {
         this.userRepository = userRepository;
         this.deviceRepository = deviceRepository;
         this.customerRepository = customerRepository;
+        this.repairProfitService = repairProfitService;
     }
 
     public ReportResponse getReport(
@@ -366,6 +370,7 @@ public class ReportService {
                         unpaidRepairs,
                         priceNotAgreedRepairs
                 ),
+                repairProfitService.summarize(start, end),
                 monthlyPayments.entrySet().stream()
                         .map(entry -> new ReportResponse.PaymentTrendPoint(
                                 entry.getKey(),
