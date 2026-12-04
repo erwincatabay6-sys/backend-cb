@@ -1,6 +1,9 @@
 package com.cellbank.dashboard;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -8,11 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
 
-import com.cellbank.repair.RepairStatusHistoryRepository;
 import com.cellbank.auth.CurrentUserService;
 import com.cellbank.auth.User;
 import com.cellbank.auth.UserRepository;
@@ -25,7 +24,9 @@ import com.cellbank.repair.RepairJob;
 import com.cellbank.repair.RepairJobRepository;
 import com.cellbank.repair.RepairPayment;
 import com.cellbank.repair.RepairPaymentRepository;
+import com.cellbank.repair.RepairProfitService;
 import com.cellbank.repair.RepairStatus;
+import com.cellbank.repair.RepairStatusHistoryRepository;
 
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -53,6 +54,7 @@ public class DashboardService {
     private final DeviceRepository deviceRepository;
     private final CustomerRepository customerRepository;
     private final RepairStatusHistoryRepository statusHistoryRepository;
+    private final RepairProfitService repairProfitService;
 
     public DashboardService(
             CurrentUserService currentUserService,
@@ -61,7 +63,8 @@ public class DashboardService {
             UserRepository userRepository,
             DeviceRepository deviceRepository,
             CustomerRepository customerRepository,
-            RepairStatusHistoryRepository statusHistoryRepository) {
+            RepairStatusHistoryRepository statusHistoryRepository,
+            RepairProfitService repairProfitService) {
 
         this.currentUserService = currentUserService;
         this.repairRepository = repairRepository;
@@ -70,8 +73,9 @@ public class DashboardService {
         this.deviceRepository = deviceRepository;
         this.customerRepository = customerRepository;
         this.statusHistoryRepository = statusHistoryRepository;
+        this.repairProfitService = repairProfitService;
     }
-    
+
     private String staffProfileImageUrl(User staff) {
         String existingImageUrl = staff.getProfileImageUrl();
 
@@ -96,8 +100,7 @@ public class DashboardService {
             );
         }
 
-        boolean technicianOnly =
-                isTechnician && !isAdmin && !isFrontDesk;
+        boolean technicianOnly = isTechnician && !isAdmin && !isFrontDesk;
 
         List<RepairJob> repairs = repairRepository.findAll(
                 Sort.by(
@@ -124,7 +127,6 @@ public class DashboardService {
 
         Map<Long, Long> totalByTechnician = new HashMap<>();
         Map<Long, Long> activeByTechnician = new HashMap<>();
-
         long activeRepairs = 0;
 
         for (RepairJob repair : repairs) {
@@ -153,8 +155,7 @@ public class DashboardService {
         );
 
         List<RepairJob> attentionRepairs = repairs.stream()
-                .filter(repair ->
-                        ATTENTION_STATUSES.contains(repair.getStatus()))
+                .filter(repair -> ATTENTION_STATUSES.contains(repair.getStatus()))
                 .toList();
 
         List<RepairJob> recentActiveRepairs = repairs.stream()
@@ -190,15 +191,13 @@ public class DashboardService {
 
         Map<Long, Customer> customers = new HashMap<>();
 
-        for (Customer customer :
-                customerRepository.findAllById(customerIds)) {
+        for (Customer customer : customerRepository.findAllById(customerIds)) {
             customers.put(customer.getId(), customer);
         }
 
         Map<Long, String> technicianNames = new HashMap<>();
 
-        for (User technician :
-                userRepository.findAllById(technicianIds)) {
+        for (User technician : userRepository.findAllById(technicianIds)) {
             technicianNames.put(
                     technician.getId(),
                     technician.getFullName()
@@ -218,35 +217,30 @@ public class DashboardService {
                     new DashboardResponse.TechnicianWorkload(
                             currentUser.id(),
                             currentUser.name(),
-                            activeByTechnician.getOrDefault(
-                                    currentUser.id(), 0L),
-                            totalByTechnician.getOrDefault(
-                                    currentUser.id(), 0L),
+                            activeByTechnician.getOrDefault(currentUser.id(), 0L),
+                            totalByTechnician.getOrDefault(currentUser.id(), 0L),
                             staffProfileImageUrl(technician)
                     )
             );
-        } else if (isAdmin){
+        } else if (isAdmin) {
             workload = userRepository
                     .findDistinctByStatusAndRoles_NameOrderByFullNameAscIdAsc(
                             UserStatus.ACTIVE,
                             "TECHNICIAN"
                     )
                     .stream()
-                    .map(technician ->
-                            new DashboardResponse.TechnicianWorkload(
-                                    technician.getId(),
-                                    technician.getFullName(),
-                                    activeByTechnician.getOrDefault(
-                                            technician.getId(), 0L),
-                                    totalByTechnician.getOrDefault(
-                                            technician.getId(), 0L),
-                                    staffProfileImageUrl(technician)
-                            ))
+                    .map(technician -> new DashboardResponse.TechnicianWorkload(
+                            technician.getId(),
+                            technician.getFullName(),
+                            activeByTechnician.getOrDefault(technician.getId(), 0L),
+                            totalByTechnician.getOrDefault(technician.getId(), 0L),
+                            staffProfileImageUrl(technician)
+                    ))
                     .toList();
         } else {
-        	workload = List.of();
+            workload = List.of();
         }
-        
+
         ZoneId shopZone = ZoneId.of("Asia/Manila");
         LocalDate activityDate = LocalDate.now(shopZone);
 
@@ -300,7 +294,7 @@ public class DashboardService {
                                                 RepairStatus.COMPLETED,
                                                 startInclusive,
                                                 endExclusive),
-                                        staffProfileImageUrl(staff)
+                                staffProfileImageUrl(staff)
                         ))
                         .toList();
 
@@ -317,9 +311,9 @@ public class DashboardService {
                         .map(repair -> toRepairItem(
                                 repair, devices, customers, technicianNames))
                         .toList(),
-                        isAdmin ? calculateFinancialSnapshot(repairs) : null,
-                        		frontDeskActivity,
-                        		activityDate
+                isAdmin ? calculateFinancialSnapshot(repairs) : null,
+                frontDeskActivity,
+                activityDate
         );
     }
 
@@ -339,13 +333,12 @@ public class DashboardService {
                 ? "Unknown device"
                 : device.getBrand() + " " + device.getModel();
 
-        String technicianName =
-                repair.getAssignedTechnicianId() == null
-                        ? "Unassigned"
-                        : technicianNames.getOrDefault(
-                                repair.getAssignedTechnicianId(),
-                                "Unknown technician"
-                        );
+        String technicianName = repair.getAssignedTechnicianId() == null
+                ? "Unassigned"
+                : technicianNames.getOrDefault(
+                        repair.getAssignedTechnicianId(),
+                        "Unknown technician"
+                );
 
         return new DashboardResponse.RepairItem(
                 repair.getId(),
@@ -400,7 +393,8 @@ public class DashboardService {
         return new DashboardResponse.FinancialSnapshot(
                 totalAgreedValue,
                 totalCollected,
-                outstandingBalance
+                outstandingBalance,
+                repairProfitService.summarize(null, null)
         );
     }
 

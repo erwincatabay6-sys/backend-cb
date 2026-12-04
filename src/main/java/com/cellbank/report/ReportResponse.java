@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
-
+import com.cellbank.repair.RepairProfitService;
 import com.cellbank.repair.RepairStatus;
 
 public record ReportResponse(
@@ -15,6 +15,8 @@ public record ReportResponse(
         Map<RepairStatus, Long> statusCounts,
         List<RepairVolumePoint> repairVolume,
         FinancialSummary financialSummary,
+        RepairProfitService.Summary repairProfitSummary,
+        List<RepairProfitService.DailyRepairProfit> dailyRepairProfit,
         List<PaymentTrendPoint> paymentTrend,
         List<FinancialRecord> financialRecords,
         List<TechnicianActivity> technicianActivity,
@@ -44,7 +46,10 @@ public record ReportResponse(
             long unpaidRepairs,
             long priceNotAgreedRepairs
     ) {
+        
     }
+    
+   
 
     public record PaymentTrendPoint(
             String month,
